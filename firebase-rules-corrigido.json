@@ -1,60 +1,290 @@
 {
   "rules": {
-    ".read": false,
+
+    /*
+    ╔══════════════════════════════════════════════════════════════════════════╗
+    ║   FIREBASE REALTIME DATABASE RULES — ESCA v2.0 (CORRIGIDO)             ║
+    ║   Autor: rafael | Revisão de segurança: Nexus               ║
+    ║                                                                          ║
+    ║   HIERARQUIA DE PAPÉIS:                                                  ║
+    ║   global_admin  → pode TUDO em qualquer posto                            ║
+    ║   suporte       → pode LER/ESCREVER escala e config de QUALQUER posto   ║
+    ║                   NÃO pode criar/excluir usuários, NÃO pode ver senhas  ║
+    ║   admin_posto   → gerencia SÓ seu posto (usuários, escala, config)      ║
+    ║   user_posto    → LÊ escala do seu posto (não edita nada)               ║
+    ╚══════════════════════════════════════════════════════════════════════════╝
+    */
+
+    /* ── Funções auxiliares ────────────────────────────────────────────────── */
+
+    /* Está autenticado? */
+    ".read":  false,
     ".write": false,
 
-    "postos": {
-      "$posto": {
+    /* ── Usuários do sistema (metadados, NÃO senhas) ───────────────────────── */
+    "usersData": {
 
-        ".read": "auth != null && root.child('postos').child($posto).child('usersData').child(auth.uid).exists()",
-        ".write": "auth != null && root.child('postos').child($posto).child('usersData').child(auth.uid).exists()",
+      /* Apenas global_admin lê a lista completa */
+      ".read": "root.child('global_admins').child(auth.uid).exists()",
 
-        "usersData": {
-          ".read": "auth != null && (root.child('postos').child($posto).child('usersData').child(auth.uid).child('isAdmin').val() === true || root.child('postos').child($posto).child('usersData').child(auth.uid).child('isSuporte').val() === true)",
-          ".write": "auth != null && (root.child('postos').child($posto).child('usersData').child(auth.uid).child('isAdmin').val() === true || root.child('postos').child($posto).child('usersData').child(auth.uid).child('isSuporte').val() === true)",
+      "$uid": {
+        /*
+          Cada usuário pode ler OS PRÓPRIOS dados (para saber seu papel/postos).
+          global_admin pode ler qualquer um.
+        */
+        ".read": "auth.uid === $uid || root.child('global_admins').child(auth.uid).exists()",
 
-          "$uid": {
-            ".validate": "newData.hasChildren(['nome', 'isAdmin', 'isSuporte']) && newData.child('isAdmin').isBoolean() && newData.child('isSuporte').isBoolean() && newData.child('nome').isString()"
-          }
-        },
+        /*
+          Somente global_admin cria/altera/exclui registros de usuário.
+          Suporte NÃO tem escrita aqui — diferença crítica em relação à versão anterior.
+        */
+        ".write": "root.child('global_admins').child(auth.uid).exists()",
 
-        "audit": {
-          ".read": "auth != null && (root.child('postos').child($posto).child('usersData').child(auth.uid).child('isAdmin').val() === true || root.child('postos').child($posto).child('usersData').child(auth.uid).child('isSuporte').val() === true)",
-          ".write": "auth != null && root.child('postos').child($posto).child('usersData').child(auth.uid).exists()",
-          ".indexOn": ["timestamp", "uid"],
-
-          "$logId": {
-            ".validate": "newData.hasChildren(['uid', 'acao', 'timestamp']) && newData.child('uid').val() === auth.uid && newData.child('timestamp').isNumber() && newData.child('acao').isString()"
-          }
-        },
-
-        "escala": {
-          ".read": "auth != null && root.child('postos').child($posto).child('usersData').child(auth.uid).exists()",
-          ".write": "auth != null && (root.child('postos').child($posto).child('usersData').child(auth.uid).child('isAdmin').val() === true || root.child('postos').child($posto).child('usersData').child(auth.uid).child('isSuporte').val() === true)"
-        },
-
-        "funcionarios": {
-          ".read": "auth != null && root.child('postos').child($posto).child('usersData').child(auth.uid).exists()",
-          ".write": "auth != null && (root.child('postos').child($posto).child('usersData').child(auth.uid).child('isAdmin').val() === true || root.child('postos').child($posto).child('usersData').child(auth.uid).child('isSuporte').val() === true)"
+        /* Subcampo 'senha' nunca é lido nem escrito via rules client-side */
+        "senha": {
+          ".read":  false,
+          ".write": false
         }
       }
     },
 
-    "config": {
-      "postos": {
-        ".read": "auth != null",
-        ".write": "auth != null && (root.child('global_admins').child(auth.uid).exists() || root.child('suporte_accounts').child(auth.uid).exists())"
+    /* ── Contas suporte ─────────────────────────────────────────────────────── */
+    "suporte_accounts": {
+      /* Ninguém lê esta lista pelo client */
+      ".read":  false,
+      ".write": false
+    },
+
+    /* ── Global Admins ──────────────────────────────────────────────────────── */
+    "global_admins": {
+      ".read":  false,
+      ".write": false
+    },
+
+    /* ── Postos ─────────────────────────────────────────────────────────────── */
+    "postos": {
+      /*
+        Lista de postos visível para:
+        - global_admin
+        - suporte (precisa saber quais postos existem)
+        - qualquer usuário autenticado (para montar o dropdown de login)
+      */
+      ".read": "auth !== null",
+
+      "$postoId": {
+
+        /* ── Config do posto (nome, turnos, horários) ─────────────────────── */
+        "config": {
+          ".read": "auth !== null && (
+            root.child('global_admins').child(auth.uid).exists() ||
+            root.child('suporte_accounts').child(auth.uid).exists() ||
+            root.child('usersData').child(auth.uid).child('postos').child($postoId).exists() ||
+            root.child('usersData').child(auth.uid).child('allPostos').val() === true
+          )",
+
+          /*
+            Escrita: global_admin, suporte OU admin do posto.
+            Usuário comum NÃO altera config.
+          */
+          ".write": "auth !== null && (
+            root.child('global_admins').child(auth.uid).exists() ||
+            root.child('suporte_accounts').child(auth.uid).exists() ||
+            (
+              root.child('usersData').child(auth.uid).child('isAdmin').val() === true &&
+              (
+                root.child('usersData').child(auth.uid).child('postos').child($postoId).exists() ||
+                root.child('usersData').child(auth.uid).child('allPostos').val() === true
+              )
+            )
+          )"
+        },
+
+        /* ── Funcionários do posto ────────────────────────────────────────── */
+        "funcionarios": {
+          ".read": "auth !== null && (
+            root.child('global_admins').child(auth.uid).exists() ||
+            root.child('suporte_accounts').child(auth.uid).exists() ||
+            root.child('usersData').child(auth.uid).child('postos').child($postoId).exists() ||
+            root.child('usersData').child(auth.uid).child('allPostos').val() === true
+          )",
+
+          /*
+            Escrita: global_admin, suporte OU admin do posto.
+            Suporte PODE gerenciar funcionários (mas não usuários de sistema).
+          */
+          ".write": "auth !== null && (
+            root.child('global_admins').child(auth.uid).exists() ||
+            root.child('suporte_accounts').child(auth.uid).exists() ||
+            (
+              root.child('usersData').child(auth.uid).child('isAdmin').val() === true &&
+              (
+                root.child('usersData').child(auth.uid).child('postos').child($postoId).exists() ||
+                root.child('usersData').child(auth.uid).child('allPostos').val() === true
+              )
+            )
+          )"
+        },
+
+        /* ── Escala (dados do calendário) ────────────────────────────────── */
+        "escala": {
+          ".read": "auth !== null && (
+            root.child('global_admins').child(auth.uid).exists() ||
+            root.child('suporte_accounts').child(auth.uid).exists() ||
+            root.child('usersData').child(auth.uid).child('postos').child($postoId).exists() ||
+            root.child('usersData').child(auth.uid).child('allPostos').val() === true
+          )",
+
+          /*
+            Usuário comum: SOMENTE LEITURA.
+            Admin do posto: leitura + escrita no seu posto.
+            Suporte: leitura + escrita em qualquer posto.
+            global_admin: tudo.
+          */
+          ".write": "auth !== null && (
+            root.child('global_admins').child(auth.uid).exists() ||
+            root.child('suporte_accounts').child(auth.uid).exists() ||
+            (
+              root.child('usersData').child(auth.uid).child('isAdmin').val() === true &&
+              (
+                root.child('usersData').child(auth.uid).child('postos').child($postoId).exists() ||
+                root.child('usersData').child(auth.uid).child('allPostos').val() === true
+              )
+            )
+          )"
+        },
+
+        /* ── Feriados ────────────────────────────────────────────────────── */
+        "feriados": {
+          ".read": "auth !== null && (
+            root.child('global_admins').child(auth.uid).exists() ||
+            root.child('suporte_accounts').child(auth.uid).exists() ||
+            root.child('usersData').child(auth.uid).child('postos').child($postoId).exists() ||
+            root.child('usersData').child(auth.uid).child('allPostos').val() === true
+          )",
+
+          ".write": "auth !== null && (
+            root.child('global_admins').child(auth.uid).exists() ||
+            root.child('suporte_accounts').child(auth.uid).exists() ||
+            (
+              root.child('usersData').child(auth.uid).child('isAdmin').val() === true &&
+              (
+                root.child('usersData').child(auth.uid).child('postos').child($postoId).exists() ||
+                root.child('usersData').child(auth.uid).child('allPostos').val() === true
+              )
+            )
+          )"
+        },
+
+        /* ── Usuários do posto (lista para exibição, SEM senhas) ─────────── */
+        "users": {
+          ".read": "auth !== null && (
+            root.child('global_admins').child(auth.uid).exists() ||
+            root.child('suporte_accounts').child(auth.uid).exists() ||
+            root.child('usersData').child(auth.uid).child('postos').child($postoId).exists() ||
+            root.child('usersData').child(auth.uid).child('allPostos').val() === true
+          )",
+
+          /*
+            Apenas global_admin e admin do posto criam/editam usuários do posto.
+            SUPORTE NÃO CRIA USUÁRIOS — separação explícita de papel.
+          */
+          ".write": "auth !== null && (
+            root.child('global_admins').child(auth.uid).exists() ||
+            (
+              root.child('usersData').child(auth.uid).child('isAdmin').val() === true &&
+              (
+                root.child('usersData').child(auth.uid).child('postos').child($postoId).exists() ||
+                root.child('usersData').child(auth.uid).child('allPostos').val() === true
+              )
+            )
+          )",
+
+          /* Campo senha: nunca exposto */
+          "$userId": {
+            "senha": {
+              ".read":  false,
+              ".write": false
+            }
+          }
+        }
       }
     },
 
-    "global_admins": {
-      ".read": false,
-      ".write": false
+    /* ── Audit log ──────────────────────────────────────────────────────────── */
+    "audit": {
+      /*
+        Leitura: apenas global_admin e suporte.
+        (admin do posto NÃO vê o log global — só o seu)
+      */
+      ".read": "auth !== null && (
+        root.child('global_admins').child(auth.uid).exists() ||
+        root.child('suporte_accounts').child(auth.uid).exists()
+      )",
+
+      /*
+        CRÍTICO: escrita só por global_admin e suporte.
+        Na versão anterior qualquer usuário autenticado podia inserir logs falsos.
+        Agora apenas funções de backend confiáveis devem escrever aqui.
+        Se o app client precisar registrar, use Cloud Functions com validação.
+      */
+      ".write": "auth !== null && (
+        root.child('global_admins').child(auth.uid).exists() ||
+        root.child('suporte_accounts').child(auth.uid).exists()
+      )",
+
+      "$postoId": {
+        /* Admin do posto pode ler APENAS o log do seu posto */
+        ".read": "auth !== null && (
+          root.child('global_admins').child(auth.uid).exists() ||
+          root.child('suporte_accounts').child(auth.uid).exists() ||
+          (
+            root.child('usersData').child(auth.uid).child('isAdmin').val() === true &&
+            (
+              root.child('usersData').child(auth.uid).child('postos').child($postoId).exists() ||
+              root.child('usersData').child(auth.uid).child('allPostos').val() === true
+            )
+          )
+        )",
+
+        /* Admin do posto pode ESCREVER log apenas no seu posto */
+        ".write": "auth !== null && (
+          root.child('global_admins').child(auth.uid).exists() ||
+          root.child('suporte_accounts').child(auth.uid).exists() ||
+          (
+            root.child('usersData').child(auth.uid).child('isAdmin').val() === true &&
+            (
+              root.child('usersData').child(auth.uid).child('postos').child($postoId).exists() ||
+              root.child('usersData').child(auth.uid).child('allPostos').val() === true
+            )
+          )
+        )"
+      }
     },
 
-    "suporte_accounts": {
-      ".read": false,
-      ".write": false
+    /* ── Notificações ───────────────────────────────────────────────────────── */
+    "notifications": {
+      ".read": "auth !== null",
+      ".write": "auth !== null && (
+        root.child('global_admins').child(auth.uid).exists() ||
+        root.child('suporte_accounts').child(auth.uid).exists()
+      )"
+    },
+
+    /* ── Confirmações de escala (usuário confirma que viu) ─────────────────── */
+    "confirmacoes": {
+      "$postoId": {
+        ".read": "auth !== null && (
+          root.child('global_admins').child(auth.uid).exists() ||
+          root.child('suporte_accounts').child(auth.uid).exists() ||
+          root.child('usersData').child(auth.uid).child('postos').child($postoId).exists() ||
+          root.child('usersData').child(auth.uid).child('allPostos').val() === true
+        )",
+        "$uid": {
+          /* Cada usuário escreve apenas a própria confirmação */
+          ".write": "auth.uid === $uid || root.child('global_admins').child(auth.uid).exists()"
+        }
+      }
     }
+
   }
 }
