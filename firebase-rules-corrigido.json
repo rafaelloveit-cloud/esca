@@ -1,0 +1,60 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+
+    "postos": {
+      "$posto": {
+
+        ".read": "auth != null && root.child('postos').child($posto).child('usersData').child(auth.uid).exists()",
+        ".write": "auth != null && root.child('postos').child($posto).child('usersData').child(auth.uid).exists()",
+
+        "usersData": {
+          ".read": "auth != null && (root.child('postos').child($posto).child('usersData').child(auth.uid).child('isAdmin').val() === true || root.child('postos').child($posto).child('usersData').child(auth.uid).child('isSuporte').val() === true)",
+          ".write": "auth != null && (root.child('postos').child($posto).child('usersData').child(auth.uid).child('isAdmin').val() === true || root.child('postos').child($posto).child('usersData').child(auth.uid).child('isSuporte').val() === true)",
+
+          "$uid": {
+            ".validate": "newData.hasChildren(['nome', 'isAdmin', 'isSuporte']) && newData.child('isAdmin').isBoolean() && newData.child('isSuporte').isBoolean() && newData.child('nome').isString()"
+          }
+        },
+
+        "audit": {
+          ".read": "auth != null && (root.child('postos').child($posto).child('usersData').child(auth.uid).child('isAdmin').val() === true || root.child('postos').child($posto).child('usersData').child(auth.uid).child('isSuporte').val() === true)",
+          ".write": "auth != null && root.child('postos').child($posto).child('usersData').child(auth.uid).exists()",
+          ".indexOn": ["timestamp", "uid"],
+
+          "$logId": {
+            ".validate": "newData.hasChildren(['uid', 'acao', 'timestamp']) && newData.child('uid').val() === auth.uid && newData.child('timestamp').isNumber() && newData.child('acao').isString()"
+          }
+        },
+
+        "escala": {
+          ".read": "auth != null && root.child('postos').child($posto).child('usersData').child(auth.uid).exists()",
+          ".write": "auth != null && (root.child('postos').child($posto).child('usersData').child(auth.uid).child('isAdmin').val() === true || root.child('postos').child($posto).child('usersData').child(auth.uid).child('isSuporte').val() === true)"
+        },
+
+        "funcionarios": {
+          ".read": "auth != null && root.child('postos').child($posto).child('usersData').child(auth.uid).exists()",
+          ".write": "auth != null && (root.child('postos').child($posto).child('usersData').child(auth.uid).child('isAdmin').val() === true || root.child('postos').child($posto).child('usersData').child(auth.uid).child('isSuporte').val() === true)"
+        }
+      }
+    },
+
+    "config": {
+      "postos": {
+        ".read": "auth != null",
+        ".write": "auth != null && (root.child('global_admins').child(auth.uid).exists() || root.child('suporte_accounts').child(auth.uid).exists())"
+      }
+    },
+
+    "global_admins": {
+      ".read": false,
+      ".write": false
+    },
+
+    "suporte_accounts": {
+      ".read": false,
+      ".write": false
+    }
+  }
+}
